@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "timeoutMs": 5000,
+  "maxBodyBytes": 1048576,
+  "headersToCompare": ["content-type"],
+  "ignoreJsonPointers": [],
+  "redactJsonPointers": [],
+  "app": {
+    "command": [
+      "node",
+      "node_modules/next/dist/bin/next",
+      "dev",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      "{port}"
+    ],
+    "readyPath": "/api/health",
+    "startupTimeoutMs": 60000,
+    "env": {
+      "NODE_ENV": "development"
+    }
+  },
+  "scenarios": [
+    {
+      "name": "health",
+      "path": "/api/health",
+      "expect": {
+        "status": 200,
+        "json": {
+          "/ok": true,
+          "/service": "catalog"
+        }
+      }
+    },
+    {
+      "name": "catalog-fixture",
+      "path": "/api/catalog",
+      "expect": {
+        "status": 200,
+        "json": {
+          "/items/0/id": "fixture-1",
+          "/items/0/currency": "INR"
+        }
+      }
+    }
+  ]
+}
