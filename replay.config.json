@@ -1,0 +1,11 @@
+﻿{
+  "version": 1,
+  "timeoutMs": 5000,
+  "maxBodyBytes": 5242880,
+  "headersToCompare": ["content-type", "location"],
+  "ignoreJsonPointers": ["/generatedAt", "/requestId"],
+  "scenarios": [
+    { "name": "health", "method": "GET", "path": "/api/health", "expectStatus": 200 },
+    { "name": "search-empty-query", "method": "GET", "path": "/api/search?q=", "expectStatus": 200 }
+  ]
+}
