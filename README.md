@@ -1,38 +1,78 @@
 ﻿# Whirligig
 
-Record HTTP behavior from a Next.js app before a dependency upgrade, then replay the same requests against the upgraded app. A matching run passes. Changes to status, selected response headers, or response bodies fail the gate with a scenario name and JSON pointer.
+Whirligig checks whether a dependency upgrade changed the HTTP behavior your Next.js app actually serves. It starts the app from a selected checkout, replays fixed request scenarios, compares the candidate with a recorded baseline, and exits nonzero when the gate fails.
 
-Whirligig checks only the behavior covered by configured scenarios. It does not prove untested routes or hidden side effects safe.
+It proves only the scenarios and response fields you configure. Database writes, browser rendering, and untested user journeys are outside this HTTP gate.
 
-## Quick start
+## Run against two app checkouts
 
-Requires Node.js 20 or later. There are no runtime dependencies.
+Requires Node.js 20 or later and pnpm 10.17.1 or later.
 
-1. Copy `replay.config.json` into your Next.js project and edit the scenarios to cover important pages and API routes.
-2. Start the current app, for example `pnpm dev -- --port 3100`.
-3. Record the baseline from this folder:
+1. Create two worktrees for your app, one at the known-good revision and one with the dependency upgrade:
 
    ```sh
-   node src/cli.mjs record --config ../my-next-app/replay.config.json --url http://localhost:3100
+   git -C ../my-next-app worktree add ../my-next-app-before <known-good-ref>
+   git -C ../my-next-app worktree add ../my-next-app-after <upgrade-ref>
    ```
 
-4. Upgrade the dependency and start the candidate app on another port, for example `pnpm dev -- --port 3101`.
-5. Replay the scenarios and use the exit code as the gate:
+2. Install each checkout from its lockfile:
 
    ```sh
-   node src/cli.mjs check --config ../my-next-app/replay.config.json --url http://localhost:3101 --recording .whirligig/baseline.json
+   pnpm --dir ../my-next-app-before install --frozen-lockfile
+   pnpm --dir ../my-next-app-after install --frozen-lockfile
    ```
 
-Exit code `0` means every scenario matched. Exit code `1` means behavior changed. Exit code `2` means config, recording, or request setup failed. Re-record only when you intentionally accept candidate behavior as the new baseline.
+3. Edit `replay.config.json` to cover important routes and invariants. Record the known-good checkout:
 
-## Scenario format
+   ```sh
+   node src/cli.mjs record --target ../my-next-app-before
+   ```
+
+4. Replay against the upgraded checkout:
+
+   ```sh
+   node src/cli.mjs check --target ../my-next-app-after --recording .whirligig/baseline.json
+   ```
+
+Whirligig allocates a local port, starts the configured command, waits for its readiness route, runs the scenarios, and shuts down the process tree. On Windows, configure the runtime directly (the example starts Next through Node) so Whirligig can own and terminate the full process tree. On Unix it starts a process group and signals the group.
+
+You can use an already-running app by passing `--url http://localhost:3000` instead of `--target`. Run `node src/cli.mjs` for command help. Exit code `0` means the scenarios match, `1` means behavior changed, and `2` means setup, configuration, or recording validation failed.
+
+## Real Next.js example
+
+`examples/next-app` is a small Next.js App Router fixture with a health route and a deterministic catalog response. Install it once with `pnpm --dir examples/next-app install --frozen-lockfile`, then try:
+
+```sh
+node src/cli.mjs record --config examples/next-app/whirligig.config.json --target examples/next-app --out .whirligig/next-baseline.json
+node src/cli.mjs check --config examples/next-app/whirligig.config.json --target examples/next-app --recording .whirligig/next-baseline.json
+```
+
+To see a failure, change the fixture catalog price or ID between the record and check commands. The report points to the changed JSON field.
+
+## Config
 
 ```json
 {
   "version": 1,
   "timeoutMs": 5000,
-  "headersToCompare": ["content-type", "location"],
+  "maxBodyBytes": 1048576,
+  "headersToCompare": ["content-type"],
   "ignoreJsonPointers": ["/generatedAt", "/requestId"],
+  "redactJsonPointers": ["/account/email"],
+  "app": {
+    "command": [
+      "pnpm",
+      "dev",
+      "--",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      "{port}"
+    ],
+    "readyPath": "/api/health",
+    "startupTimeoutMs": 60000,
+    "env": { "NODE_ENV": "development" }
+  },
   "scenarios": [
     {
       "name": "create-item",
@@ -40,20 +80,29 @@ Exit code `0` means every scenario matched. Exit code `1` means behavior changed
       "path": "/api/items",
       "headers": { "authorization": "Bearer fixture-token" },
       "body": { "name": "fixture" },
-      "expectStatus": 201
+      "expect": {
+        "status": 201,
+        "headers": { "content-type": "application/json" },
+        "json": { "/item/id": "fixture-item", "/item/name": "fixture" }
+      }
     }
   ]
 }
 ```
 
-Methods supported: GET, HEAD, POST, PUT, PATCH, DELETE. Paths must start with `/` and remain on the configured origin. Object bodies are sent as JSON. Status is always compared. Only headers named in `headersToCompare` are compared. JSON bodies ignore object key order; `ignoreJsonPointers` uses RFC 6901 pointers to omit volatile fields, including nested paths such as `/meta/requestId`. Text bodies normalize line endings and trailing whitespace.
+The command is an argument array and may contain `{port}`. Invoke a runtime directly instead of a shell wrapper so Whirligig can stop the full process tree. `app.cwd` can select a subdirectory inside `--target`. Configure all required environment values under `app.env`. Requests run sequentially, with one independent request per scenario. Methods supported: GET, HEAD, POST, PUT, PATCH, DELETE. Paths stay on the configured local origin. Object request bodies are sent as JSON.
 
-The baseline must satisfy each scenario's `expectStatus` (200 by default), so a broken baseline cannot silently become the reference. Recordings include a hash of the config; changing scenarios requires a new baseline.
+Status is always compared. Only headers listed in `headersToCompare` and scenario `expect.headers` are stored. JSON object key order is ignored. `expect` checks the known-good contract before recording and checks the candidate too. `expect.json` keys are RFC 6901 JSON pointers. JSON response pointers in `ignoreJsonPointers` are omitted from snapshots; pointers in `redactJsonPointers` are replaced with `[REDACTED]` before writing recordings. Redacted fields are intentionally not compared. Recordings are written atomically with restrictive file permissions where supported and include a config hash and integrity checksum.
 
-## Tests
+Recordings contain response bodies unless fields are omitted or redacted. Keep them local and configure redaction for private data. Request headers and request bodies are not copied into recordings.
+
+## Development
 
 ```sh
-node --test
+pnpm install
+pnpm format
+pnpm test
+pnpm format:check
 ```
 
-The tests use Node's built-in runner and a local HTTP fixture server.
+Tests use Node's built-in runner and a local HTTP fixture. They cover baseline recording, status and JSON assertions, mismatch output, recording integrity, process startup/teardown, redaction, and CLI gate exit codes.

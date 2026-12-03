@@ -1,1 +1,22 @@
-﻿{"name":"whirligig","version":"0.1.0","private":true,"type":"module","engines":{"node":">=20"},"scripts":{"test":"node --test"}}
+{
+  "name": "whirligig",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/replay.test.mjs",
+    "format": "prettier --write \"src/**/*.mjs\" \"test/**/*.mjs\" \"examples/next-app/app/**/*.{ts,tsx}\" examples/next-app/next.config.ts examples/next-app/tsconfig.json examples/next-app/package.json examples/next-app/whirligig.config.json package.json replay.config.json README.md",
+    "format:check": "prettier --check \"src/**/*.mjs\" \"test/**/*.mjs\" \"examples/next-app/app/**/*.{ts,tsx}\" examples/next-app/next.config.ts examples/next-app/tsconfig.json examples/next-app/package.json examples/next-app/whirligig.config.json package.json replay.config.json README.md"
+  },
+  "description": "Record and replay application behavior across dependency upgrades",
+  "packageManager": "pnpm@10.17.1",
+  "bin": {
+    "whirligig": "./src/cli.mjs"
+  },
+  "devDependencies": {
+    "prettier": "3.8.1"
+  }
+}
